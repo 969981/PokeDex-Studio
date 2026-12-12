@@ -10,7 +10,7 @@ on:
       - '.github/workflows/v04-preview.yml'
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   catalog:
     runs-on: ubuntu-latest
@@ -53,6 +53,23 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/checkout@v4
+        with:
+          repository: 969981/PKHeX
+          ref: cd20cbed02fb817663cd52ee711418a5d4563a4c
+          path: vendor/PKHeX
+          persist-credentials: false
+      - name: Embed verified PKHeX catalog
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force public | Out-Null
+          dotnet run --project sidecars/PKHeXBridge -c Release "-p:PkhexRoot=$env:GITHUB_WORKSPACE/vendor/PKHeX" -- export-catalog public/catalog.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $d = Get-Content public/catalog.json -Raw | ConvertFrom-Json
+          if ($d.species.Count -ne 1025 -or $d.records.Count -ne 12742) { throw "Catalog count mismatch" }
       - name: Frontend build
         run: |
           npm install --no-audit --no-fund
@@ -67,3 +84,18 @@ jobs:
           $exe = Get-Item "src-tauri/target/release/pokedex-studio.exe"
           $exe | Select-Object Name,Length
           Get-FileHash $exe.FullName -Algorithm SHA256
+      - name: Persist preview binary and native data (no game artwork)
+        if: success()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force preview-output | Out-Null
+          Copy-Item src-tauri/target/release/pokedex-studio.exe preview-output/PokeDex-Studio.exe
+          Copy-Item public/catalog.json preview-output/catalog.json
+          $hash = (Get-FileHash preview-output/PokeDex-Studio.exe -Algorithm SHA256).Hash.ToLower()
+          @{ status="COMPILED_PREVIEW"; version="0.4.0"; species=1025; records=12742; sha256=$hash; runtime_ui_verified=$false; images_included=$false } | ConvertTo-Json | Set-Content -Encoding utf8 preview-output/summary.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "v04-preview-results-$env:GITHUB_RUN_ID"
+          git add -f preview-output
+          git commit -m "Windows compiled preview and pinned PKHeX catalog"
+          git push origin HEAD

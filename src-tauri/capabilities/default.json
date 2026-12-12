@@ -1,0 +1,11 @@
+{
+  "identifier": "main-capability",
+  "description": "Only local user selection and application IPC",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default",
+    "dialog:allow-open"
+  ]
+}

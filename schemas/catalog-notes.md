@@ -1,0 +1,2 @@
+# Catalog v1
+PKHeX personal data export uses game + national species + PKHeX form as key. Six stats order HP/ATK/DEF/SPA/SPD/SPE. `present` means the Core table considers the form present, NOT proof of a legal encounter. HOME raw IDs remain separate. The first frontend only assigns exact base-form stats when a verified crosswalk is unavailable; nonbase forms show candidate mapping or unknown explicitly. Generation 1's split special values are Core representations, not six independently observed in-game stats. 

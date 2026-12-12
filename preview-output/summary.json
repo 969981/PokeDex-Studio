@@ -1,0 +1,9 @@
+{
+  "species": 1025,
+  "sha256": "4da99ee43163d4855214841e29ef4da6d6965a5f59e05e56bdda4b9b2785dde8",
+  "records": 12742,
+  "images_included": false,
+  "version": "0.4.0",
+  "runtime_ui_verified": false,
+  "status": "COMPILED_PREVIEW"
+}

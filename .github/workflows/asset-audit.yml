@@ -1,0 +1,49 @@
+name: HOME asset pack validation
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'tools/asset-pack/**'
+      - '.github/workflows/asset-audit.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  asset-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install stable Rust
+        run: rustup toolchain install stable --profile minimal
+      - name: Unit test importer
+        run: cargo +stable test --manifest-path tools/asset-pack/Cargo.toml
+      - uses: actions/checkout@v4
+        with:
+          repository: 969981/PokeHome_Resources
+          ref: 8b1e0cd9d48a100f0c034ff2c30478d96c3d8d1a
+          path: upstream-home
+          sparse-checkout: Unpack/57b83ea8c0af21ef26e2519b9580b373_NCA/1/bin/pokemon/compress_capture_pokemon
+          persist-credentials: false
+      - name: Build and verify full local asset pack (ephemeral)
+        run: |
+          set -euo pipefail
+          cargo +stable run --release --manifest-path tools/asset-pack/Cargo.toml -- build "upstream-home/Unpack/57b83ea8c0af21ef26e2519b9580b373_NCA/1/bin/pokemon/compress_capture_pokemon" "$RUNNER_TEMP/home41-assets" 8b1e0cd9d48a100f0c034ff2c30478d96c3d8d1a
+          python3 - "$RUNNER_TEMP/home41-assets/manifest.json" <<'PY'
+          import json, sys, os
+          m=json.load(open(sys.argv[1]))
+          assert m["source_count"] == 3538
+          assert m["input_bytes"] == 372732101
+          assert m["nonzero_species_count"] == 1025
+          assert len(m["entries"]) == m["source_count"]
+          assert len({e["source_name"] for e in m["entries"]}) == m["source_count"]
+          assert len({e["sha256"] for e in m["entries"]}) == m["unique_image_count"]
+          report={k:v for k,v in m.items() if k!="entries"}
+          text=json.dumps(report,ensure_ascii=False,indent=2)
+          print(text)
+          with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:
+              f.write("## Verified local asset pack (no images published)\n\n```json\n"+text+"\n```\n")
+          PY
+      - name: Remove temporary image pack
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/home41-assets"

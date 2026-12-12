@@ -1,0 +1,91 @@
+name: V0.4 full offline portable package
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/v04-offline-portable.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/checkout@v4
+        with:
+          repository: 969981/PKHeX
+          ref: cd20cbed02fb817663cd52ee711418a5d4563a4c
+          path: vendor/PKHeX
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: 969981/PokeHome_Resources
+          ref: 8b1e0cd9d48a100f0c034ff2c30478d96c3d8d1a
+          path: upstream-home
+          sparse-checkout: Unpack/57b83ea8c0af21ef26e2519b9580b373_NCA/1/bin/pokemon/compress_capture_pokemon
+          persist-credentials: false
+      - name: Build native PKHeX catalog
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force public | Out-Null
+          dotnet run --project sidecars/PKHeXBridge -c Release "-p:PkhexRoot=$env:GITHUB_WORKSPACE/vendor/PKHeX" -- export-catalog public/catalog.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $d=Get-Content public/catalog.json -Raw | ConvertFrom-Json
+          if($d.species.Count -ne 1025 -or $d.records.Count -ne 12742){throw "Catalog count mismatch"}
+      - name: Compile desktop executable with embedded catalog
+        shell: pwsh
+        run: |
+          npm install --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup toolchain install stable --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run tauri -- build --no-bundle
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Assemble full portable directory with original HOME images
+        shell: pwsh
+        run: |
+          $out=Join-Path $env:RUNNER_TEMP "PokeDex-Studio-V0.4-Offline"
+          New-Item -ItemType Directory -Path $out | Out-Null
+          Copy-Item src-tauri/target/release/pokedex-studio.exe "$out/PokeDex-Studio.exe"
+          New-Item -ItemType Directory "$out/assets" | Out-Null
+          cargo +stable run --release --manifest-path tools/asset-pack/Cargo.toml -- build "upstream-home/Unpack/57b83ea8c0af21ef26e2519b9580b373_NCA/1/bin/pokemon/compress_capture_pokemon" "$out/assets/home41" 8b1e0cd9d48a100f0c034ff2c30478d96c3d8d1a
+          if($LASTEXITCODE -ne 0){exit $LASTEXITCODE}
+          Copy-Item vendor/PKHeX/LICENSE "$out/PKHeX-LICENSE.txt"
+          @"
+          PokéDex Studio V0.4 development preview
+          Extract the entire archive, keeping assets/home41 next to PokeDex-Studio.exe.
+          Launch PokeDex-Studio.exe. HOME pictures are discovered relative to the executable, not the working directory. No .NET runtime is required to browse the embedded catalog.
+          Windows 10/11 x64 with WebView2 Runtime is required. The build is unsigned.
+          This package is a test build using the requester-provided HOME asset source; game art belongs to its respective rights holders. No claim of authorization for further redistribution is made.
+          PKHeX.Core data source: https://github.com/969981/PKHeX/tree/cd20cbed02fb817663cd52ee711418a5d4563a4c (GPL-3.0-or-later). Studio source: https://github.com/969981/PokeDex-Studio/tree/$env:GITHUB_SHA
+          Image availability does not establish legal game acquisition. Exact crosswalk and visual UI acceptance remain incomplete.
+          "@ | Set-Content -Encoding utf8 "$out/README.txt"
+          "PORTABLE_DIR=$out" >> $env:GITHUB_ENV
+      - name: Run compiled executable integrity test from a different working directory
+        shell: pwsh
+        run: |
+          $exe=Join-Path $env:PORTABLE_DIR "PokeDex-Studio.exe"
+          $p=Start-Process -FilePath $exe -ArgumentList "--verify-portable" -WorkingDirectory $env:RUNNER_TEMP -PassThru -Wait
+          if($p.ExitCode -ne 0){throw "Portable executable verification exit: $($p.ExitCode)"}
+          $v=Get-Content "$env:PORTABLE_DIR/portable-verification.json" -Raw | ConvertFrom-Json
+          if($v.status -ne "PORTABLE_ASSET_VERIFIED" -or $v.source_count -ne 3538 -or $v.unique_image_count -ne 3169){throw "Portable report mismatch"}
+          Get-Content "$env:PORTABLE_DIR/portable-verification.json"
+          $hash=(Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          @{status="PORTABLE_ASSET_VERIFIED";source_count=$v.source_count;unique_image_count=$v.unique_image_count;unique_image_bytes=$v.unique_image_bytes;species=1025;records=12742;sha256=$hash;runtime_ui_verified=$false;source_commit=$env:GITHUB_SHA} | ConvertTo-Json | Set-Content -Encoding utf8 "$env:PORTABLE_DIR/build-summary.json"
+          Get-Content "$env:PORTABLE_DIR/build-summary.json" >> $env:GITHUB_STEP_SUMMARY
+      - name: Upload tested portable package (temporary workflow artifact, not release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: PokeDex-Studio-V0.4-Offline-Windows-x64
+          path: ${{ env.PORTABLE_DIR }}
+          compression-level: 1
+          retention-days: 3
+          if-no-files-found: error

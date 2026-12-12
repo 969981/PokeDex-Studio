@@ -6,7 +6,10 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "icons": "node tools/generate-icons.mjs",
+    "prebuild": "npm run icons",
+    "predev": "npm run icons"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",
